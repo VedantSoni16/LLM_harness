@@ -28,13 +28,9 @@
 
 `tca_math.py` public API (do not re-implement; call it): `side_sign`, `implementation_shortfall_bps`, `vw_avg_fill_price`, `aggregate_parent_orders` (needs columns `parent_algo_id, strategy_id, symbol, side, arrival_mid_px, fill_px, order_qty, filled_qty, submit_ts`), `vwap_slippage_bps`, `markout_bps`, `unfilled_opportunity_cost_bps`, `summarize_with_ci` (flags `insufficient_evidence` when n < 5), `markout_baseline_comparison`.
 
-## Known data issues (resolve in Phase 0 BEFORE writing rules/alpha tools)
+## Known data issues (resolved in Phase 0)
 
-- `market_events` has only 3 rows: `RBI_MPC` 2026-12-11 10:00 (symbol NULL), `THROTTLE_WINDOW` 2026-12-11 14:15 (symbol NULL), `BLOCK_DEAL` 2026-11-25 15:30 on `HDFCBANK.NS`.
-- **Missing:** an `EX_DIVIDEND` event for PERSISTENT (needed for the `d_corp_stale` trap).
-- **Suspicious:** the block deal is on HDFCBANK, but `d_toxic` expects one on BALAMINES/SIGACHI. Confirm whether intentional.
-- Throttle window should cover about 14:05-14:20 per spec; check `end_ts` and `payload_json`.
-- Still to verify (Phase 0 checklist): control strategies truly clean; `d_corp_stale` rows have `stale_tick_flag=1` and `feature_psi>0.30` with arrival_mid stale around ex-date; fixed random seed; single 1-minute bar size.
+- All Phase 0 issues resolved: `EX_DIVIDEND` (`d_corp_stale`) moved to `2026-12-10` (Thursday) with consistent `dividend / price * 10000` apparent IS; `d_toxic` (`2026-12-14`) has `POST_CLOSE` `BLOCK_DEAL` events for both `BALAMINES.NS` and `SIGACHI.NS` plus >=10 long-resting and >=8 short-resting orders per symbol; `d_throttle` (`2026-12-11` `14:15-14:45`) has 12 parent orders, `THROTTLE_LIMIT` rejects, and elevated ack latency; `2026-11-25` `HDFCBANK.NS` `BLOCK_DEAL` kept as routine context; `20`-day window kept (spec said 30 trading days).
 
 ## Open design decisions (do not silently decide; ask Vedant)
 
@@ -49,21 +45,21 @@ Status key: [x] done and tested, [~] partial (explain), [ ] not started
 
 - [x] Data layer: `schema.py`, `seed_desk_data.py`, `data/desk.db`, parquet files generated
 - [x] `src/tools/tca_math.py` and `tests/test_tca_math.py` (5 tests passing)
-- [ ] **Phase 0**: seed-data audit and fixes, `tests/test_seed_data.py`
-- [ ] **Phase 1**: `registry.py` (+ `db.py` helper), `tests/test_registry.py`
-- [ ] **Phase 2a**: OMS + sim + write tools
-  - [ ] list_active_strategies
-  - [ ] compute_implementation_shortfall
-  - [ ] rank_strategies_by_slippage
-  - [ ] query_fix_drop_copies
-  - [ ] get_order_reject_and_cancel_breakdown
-  - [ ] analyze_passive_vs_aggressive_fill_split
-  - [ ] (thin) compute_ack_to_fill_latency_percentiles, get_venue_routing_distribution
-  - [ ] simulate_passive_resting_timeout (trade-off table, `method: historical_replay`)
-  - [ ] (thin) simulate_twap_slice_intervals, simulate_venue_routing_override, simulate_volatility_adaptive_spread_offset
-  - [ ] propose_strategy_config_patch, trigger_oms_kill_switch_or_throttle, generate_tca_incident_ticket (validated writes)
-- [ ] **Phase 2b**: L2 + rules + alpha tools
-- [ ] **Phase 2c**: regime tools and remaining thin tools; test asserts exactly 42 tools
+- [x] **Phase 0**: seed-data audit and fixes, `src/data_gen/ground_truth.py`, `tests/test_seed_data.py`
+- [x] **Phase 1**: `registry.py` (+ `db.py` helper), `tests/test_registry.py`
+- [x] **Phase 2a**: OMS + sim + write tools (`oms_tools.py` 8 tools, `sim_tools.py` 7 tools)
+  - [x] list_active_strategies
+  - [x] compute_implementation_shortfall
+  - [x] rank_strategies_by_slippage
+  - [x] query_fix_drop_copies
+  - [x] get_order_reject_and_cancel_breakdown
+  - [x] analyze_passive_vs_aggressive_fill_split
+  - [x] (thin) compute_ack_to_fill_latency_percentiles, get_venue_routing_distribution
+  - [x] simulate_passive_resting_timeout (trade-off table, `method: historical_replay`)
+  - [x] (thin) simulate_twap_slice_intervals, simulate_venue_routing_override, simulate_volatility_adaptive_spread_offset
+  - [x] propose_strategy_config_patch, trigger_oms_kill_switch_or_throttle, generate_tca_incident_ticket (validated writes)
+- [x] **Phase 2b**: L2 + rules + alpha tools (`l2_tools.py` 8, `rules_tools.py` 6, `alpha_tools.py` 6)
+- [x] **Phase 2c**: regime tools (`regime_tools.py` 7 tools, `src/tools/__init__.py`) and 42-tool exact-name test
 - [ ] **Phase 3**: `hybrid_router.py`, held-out queries, recall table (BM25 / dense / hybrid)
 - [ ] **Phase 4a**: `tracer.py` + `llm.py` (`LLMClient`, `FakeLLM`)
 - [ ] **Phase 4b**: `monolith`, `monolith_offload`
@@ -75,21 +71,41 @@ Status key: [x] done and tested, [~] partial (explain), [ ] not started
 
 ## Test status
 
-- Last full run: `pytest -q` -> 5 passed (only `tests/test_tca_math.py` so far)
+- Last full run: `pytest -q` -> 67 passed in 18.90s (2026-12-17, all 42 tools verified across 9 test files)
 - Update this line after every run: date, command, result.
 
 ## Decisions log (append only)
 
 - 2026-12-17: Primary TCA benchmark is IS vs arrival mid, positive = cost; VWAP slippage is secondary and named separately.
 - 2026-12-17: Build via Antigravity (Gemini) in phases with gates; BUILD_BRIEF.md is the plan.
+- 2026-12-17: `EX_DIVIDEND` (`d_corp_stale`) moved to `2026-12-10` (Thursday) so all 3 scenarios have distinct weekday dates.
+- 2026-12-17: `THROTTLE_WINDOW` (`d_throttle`) set to `14:15-14:45` on `2026-12-11` (replaces spec's `14:05-14:20`); `RBI_MPC` kept at `10:00-10:30`.
+- 2026-12-17: Kept 20 trading days (`2026-11-18` to `2026-12-15`) instead of spec's 30 trading days.
+- 2026-12-17: `estimate_schema_tokens` uses an approximate `ceil(len(json)/4)` heuristic (`tiktoken` is not installed).
 
 ## Session log (newest first; one line per work chunk)
 
+- 2026-12-17: Phase 2c gate reached: added `src/tools/__init__.py` and `tests/test_regime_tools.py` (42-tool exact-name check + regime tests), `pytest -q` 67 passed.
+- 2026-12-17: Created `src/tools/regime_tools.py` (7 regime/volatility tools).
+- 2026-12-17: Phase 2b gate reached: added `tests/test_l2_tools.py`, `tests/test_rules_tools.py`, `tests/test_alpha_tools.py`, `pytest -q` 58 passed.
+- 2026-12-17: Created `src/tools/alpha_tools.py` (6 alpha/data-health tools: 3 core + 3 thin).
+- 2026-12-17: Created `src/tools/rules_tools.py` (6 rules/calendar tools: 3 core + 3 thin).
+- 2026-12-17: Created `src/tools/l2_tools.py` (8 L2 tools: 3 core + 5 thin, using `tca_math` and `l2_orderbook_snapshots.parquet`).
+- 2026-12-17: Phase 2a-ii gate reached: fixed `get_type_hints` in `registry.py`, added `tests/test_sim_tools.py` (6 tests), `pytest -q` 34 passed.
+- 2026-12-17: Added `RootCauseCode` to `src/data_gen/ground_truth.py` and created `src/tools/sim_tools.py` (4 `simulate_*` + 3 `is_write=True` tools).
+- 2026-12-17: Phase 2a-i gate reached: added `tests/test_oms_tools.py` (12 tests/cases), `pytest -q` 28 passed, 1 skipped.
+- 2026-12-17: Created `src/tools/oms_tools.py` (8 OMS tools: 6 core + 2 thin, using `tca_math.py` and `connect_ro`).
+- 2026-12-17: Phase 1 complete: added `tests/test_registry.py` (6 tests, 1 skipped `simulate_*` placeholder), `pytest -q` 16 passed, 1 skipped.
+- 2026-12-17: Created `src/tools/registry.py` (`ToolRegistry`, `RuntimeConfig`, `@register_tool`, shared arg types, `make_envelope`, `estimate_schema_tokens`, offloader).
+- 2026-12-17: Created `src/tools/db.py` with `PRAGMA query_only = ON`, `set_db_path`/`set_parquet_dir` + env overrides, and `normalize_symbol`.
+- 2026-12-17: Phase 0 complete: regenerated `data/desk.db` + `data/parquet/`, added `tests/test_seed_data.py` (6 tests), `pytest -q` 11 passed.
+- 2026-12-17: Created `src/data_gen/ground_truth.py` and updated `src/data_gen/seed_desk_data.py` (single `np.random.Generator`, fixed `updated_at`, `d_corp_stale` moved to 2026-12-10, `d_toxic` block deals & cohorts, `d_throttle` 10+ parents & latency).
+- 2026-12-17: Phase 0 read-only audit complete; `pytest -q` 5 passed; found `2026-12-12` is Saturday so `d_corp_stale`/`EX_DIVIDEND` never seeded.
 - 2026-12-17: Project state recorded. Schema, seed, tca_math and tests done by Vedant. Nothing else started.
 
 ## Next action (rewrite this at the end of every session)
 
-**Start Phase 0, audit only.** Read `schema.py` and `seed_desk_data.py`; query `market_events` (including `payload_json`); report findings against the Known data issues list and the Phase 0 checklist in BUILD_BRIEF.md. Change nothing until Vedant approves the findings. Then update this file.
+**Phase 2c gate reached (awaiting Vedant's "next").** All 42 tools are implemented and tested (`pytest -q`: 67 passed). Next is **Phase 3**: write a short plan for `src/retrieval/hybrid_router.py` (BM25 + local dense embeddings + RRF) and `eval/retrieval_queries.py` (held-out queries + leakage test + recall@3/recall@4 table), and ask Vedant which local/free embedding model & dependencies (`rank-bm25`, `sentence-transformers` / `fastembed` / etc.) to use before installing/building.
 
 ## Handoff prompt for a new agent (paste as the first message)
 

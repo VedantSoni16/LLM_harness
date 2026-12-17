@@ -5,13 +5,49 @@ from __future__ import annotations
 
 import argparse
 import json
-import random
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
+from .ground_truth import (
+    BASELINE_ACK_MS_MAX,
+    BASELINE_ACK_MS_MIN,
+    BLOCK_DEAL_END_TIME,
+    BLOCK_DEAL_START_TIME,
+    CORP_STALE_DATE,
+    CORP_STALE_DIVIDEND_INR,
+    CORP_STALE_STRATEGY,
+    CORP_STALE_SYMBOL,
+    DEFAULT_NUM_DAYS,
+    DEFAULT_SEED,
+    DEFAULT_START_DATE,
+    FIXED_CONFIG_UPDATED_AT,
+    RBI_MPC_END_MINUTE_IDX,
+    RBI_MPC_END_TIME,
+    RBI_MPC_START_MINUTE_IDX,
+    RBI_MPC_START_TIME,
+    RBI_MPC_VOL_MULT,
+    ROUTINE_BLOCK_DEAL_DATE,
+    ROUTINE_BLOCK_DEAL_SYMBOL,
+    THROTTLE_ACK_MS_MAX,
+    THROTTLE_ACK_MS_MIN,
+    THROTTLE_DATE,
+    THROTTLE_END_MINUTE_IDX,
+    THROTTLE_END_TIME,
+    THROTTLE_REJECT_PROB,
+    THROTTLE_START_MINUTE_IDX,
+    THROTTLE_START_TIME,
+    THROTTLE_STRATEGY,
+    TOXIC_DATE,
+    TOXIC_LONG_REST_MAX_SEC,
+    TOXIC_LONG_REST_MIN_SEC,
+    TOXIC_SHORT_REST_MAX_SEC,
+    TOXIC_SHORT_REST_MIN_SEC,
+    TOXIC_STRATEGY,
+    TOXIC_SYMBOLS,
+)
 from .schema import init_db
 
 SYMBOLS: list[str] = [
@@ -105,7 +141,7 @@ STRATEGY_CONFIGS: list[tuple[str, int, int, float, str, float]] = [
 ]
 
 
-def _trading_days(start_str: str = "2026-11-18", num_days: int = 20) -> list[date]:
+def _trading_days(start_str: str = DEFAULT_START_DATE, num_days: int = DEFAULT_NUM_DAYS) -> list[date]:
     """Generate Mon-Fri trading dates starting from start_str."""
     current = date.fromisoformat(start_str)
     days: list[date] = []
@@ -125,7 +161,6 @@ def _generate_day_bars_and_l2(
     d: date,
     day_open_prices: dict[str, float],
     rng: np.random.Generator,
-    py_rng: random.Random,
 ) -> tuple[list[dict], list[dict], list[dict], dict[str, float]]:
     """
     Generate realistic 1-minute OHLCV bars, daily delivery_pct records,
@@ -142,13 +177,13 @@ def _generate_day_bars_and_l2(
         px = float(day_open_prices[sym])
         vol_step = STEP_VOLATILITY[sym]
 
-        # Ex-dividend corporate action on PERSISTENT.NS on 2026-12-12 (-20.0 INR opening adjustment)
-        ex_div_drop = 20.0 if (d_str == "2026-12-12" and sym == "PERSISTENT.NS") else 0.0
+        # Ex-dividend corporate action on PERSISTENT.NS on CORP_STALE_DATE (-20.0 INR opening adjustment)
+        ex_div_drop = CORP_STALE_DIVIDEND_INR if (d_str == CORP_STALE_DATE and sym == CORP_STALE_SYMBOL) else 0.0
         if ex_div_drop > 0.0:
             px = max(1.0, px - ex_div_drop)
 
         # Daily NSE delivery percentage (end-of-day metric, stored per day/symbol, not per-bar)
-        delivery_pct = round(float(np.clip(py_rng.gauss(46.0, 9.0), 18.0, 78.0)), 2)
+        delivery_pct = round(float(np.clip(rng.normal(46.0, 9.0), 18.0, 78.0)), 2)
         daily_delivery_rows.append(
             {
                 "date": d_str,
@@ -166,10 +201,10 @@ def _generate_day_bars_and_l2(
             norm_t = minute_idx / 374.0
             u_curve = 1.0 + 0.65 * ((2.0 * norm_t - 1.0) ** 2)
 
-            # Morning RBI macro shock on 2026-12-11 (10:00 - 10:30)
+            # Morning RBI macro shock on THROTTLE_DATE (10:00 - 10:30)
             local_vol = vol_step * u_curve
-            if d_str == "2026-12-11" and 45 <= minute_idx <= 75:
-                local_vol *= 1.8
+            if d_str == THROTTLE_DATE and RBI_MPC_START_MINUTE_IDX <= minute_idx <= RBI_MPC_END_MINUTE_IDX:
+                local_vol *= RBI_MPC_VOL_MULT
 
             # Mean-reverting drift around gentle baseline so prices stay realistic
             drift = -0.00015 * np.log(px / max(1.0, day_open_prices[sym] - ex_div_drop))
@@ -179,8 +214,8 @@ def _generate_day_bars_and_l2(
             open_px = round(px, 2)
             close_px = round(max(1.0, open_px * np.exp(ret)), 2)
 
-            # Toxic post-fill adverse drift on BALAMINES.NS & SIGACHI.NS on 2026-12-14 around 10:15-10:25
-            if d_str == "2026-12-14" and sym in ("BALAMINES.NS", "SIGACHI.NS") and 60 <= minute_idx <= 70:
+            # Toxic post-fill adverse drift on TOXIC_SYMBOLS on TOXIC_DATE around 10:15-10:25
+            if d_str == TOXIC_DATE and sym in TOXIC_SYMBOLS and 60 <= minute_idx <= 70:
                 close_px = round(max(1.0, close_px * (1.0 - 0.0018)), 2)
 
             # Closing auction / late-session drift on TRENT.NS on 2026-12-15 around 15:15-15:29
@@ -243,7 +278,7 @@ def _generate_day_bars_and_l2(
     return ohlcv_rows, l2_rows, daily_delivery_rows, next_day_opens
 
 
-def _generate_events(days: list[date]) -> list[tuple]:
+def _generate_events(days: list[date], toxic_close_prices: dict[str, float]) -> list[tuple]:
     """Populate realistic market_events including planted anomaly windows."""
     day_strs = {d.isoformat() for d in days}
     events: list[tuple] = []
@@ -255,40 +290,58 @@ def _generate_events(days: list[date]) -> list[tuple]:
     # Planted scenario 1 (2026-12-11): RBI MPC morning announcement + NSE throttle window
     add_event(
         "EVT_20261211_01",
-        "2026-12-11",
+        THROTTLE_DATE,
         None,
         "RBI_MPC",
-        "10:00:00",
-        "10:30:00",
-        {"event": "RBI Policy Repo Decision", "expected_vol_mult": 1.8},
+        RBI_MPC_START_TIME,
+        RBI_MPC_END_TIME,
+        {"event": "RBI Policy Repo Decision", "expected_vol_mult": RBI_MPC_VOL_MULT},
     )
     add_event(
         "EVT_20261211_02",
-        "2026-12-11",
+        THROTTLE_DATE,
         None,
         "THROTTLE_WINDOW",
-        "14:15:00",
-        "14:45:00",
+        THROTTLE_START_TIME,
+        THROTTLE_END_TIME,
         {"venue": "NSE_MAIN", "order_rate_cap_hit": True},
     )
 
-    # Planted scenario 2 (2026-12-12): Ex-dividend event on PERSISTENT.NS
+    # Planted scenario 2 (2026-12-10): Ex-dividend event on PERSISTENT.NS
     add_event(
-        "EVT_20261212_01",
-        "2026-12-12",
-        "PERSISTENT.NS",
+        "EVT_20261210_01",
+        CORP_STALE_DATE,
+        CORP_STALE_SYMBOL,
         "EX_DIVIDEND",
         "09:15:00",
         "15:30:00",
-        {"dividend_per_share": 20.0, "unadjusted_tick_trap": True},
+        {"dividend_per_share": CORP_STALE_DIVIDEND_INR, "ex_date": CORP_STALE_DATE},
     )
 
-    # Routine desk context events (e.g. post-close block deal disclosure)
-    if "2026-11-25" in day_strs:
+    # Planted scenario 3 (2026-12-14): Post-close institutional block deals on BALAMINES.NS & SIGACHI.NS
+    for idx, sym in enumerate(TOXIC_SYMBOLS, start=1):
+        add_event(
+            f"EVT_20261214_{idx:02d}",
+            TOXIC_DATE,
+            sym,
+            "BLOCK_DEAL",
+            BLOCK_DEAL_START_TIME,
+            BLOCK_DEAL_END_TIME,
+            {
+                "session_phase": "POST_CLOSE",
+                "qty": 320000 if sym == "BALAMINES.NS" else 1850000,
+                "price": round(float(toxic_close_prices.get(sym, BASE_PRICES[sym])), 2),
+                "buyer_type": "FII",
+                "seller_type": "PROMOTER_ENTITY",
+            },
+        )
+
+    # Routine desk context event (post-close block deal disclosure on clean control symbol)
+    if ROUTINE_BLOCK_DEAL_DATE in day_strs:
         add_event(
             "EVT_20261125_01",
-            "2026-11-25",
-            "HDFCBANK.NS",
+            ROUTINE_BLOCK_DEAL_DATE,
+            ROUTINE_BLOCK_DEAL_SYMBOL,
             "BLOCK_DEAL",
             "15:30:00",
             "16:00:00",
@@ -302,7 +355,6 @@ def _generate_orders_and_signals(
     days: list[date],
     ohlcv_df: pd.DataFrame,
     rng: np.random.Generator,
-    py_rng: random.Random,
 ) -> tuple[list[tuple], list[tuple]]:
     """Generate FIX child orders and alpha signals with planted anomalies on 3 strategies."""
     bar_lookup: dict[tuple[str, str, int], dict] = {}
@@ -322,49 +374,85 @@ def _generate_orders_and_signals(
 
         for strat_id, _, _, universe, _ in STRATEGIES:
             for sym in universe:
-                num_parents = py_rng.randint(2, 4)
-                for p_idx in range(num_parents):
-                    parent_id = f"ALGO_{d_str.replace('-', '')}_{strat_id[:6]}_{p_idx}"
-                    side = py_rng.choice(["BUY", "SELL"])
-                    side_sign = 1.0 if side == "BUY" else -1.0
+                # Build parent schedule for (d_str, strat_id, sym)
+                if d_str == THROTTLE_DATE and strat_id == THROTTLE_STRATEGY:
+                    # Force 3 parent orders inside throttle window per symbol (4*3 = 12 >= 10) + 2 outside
+                    parent_specs: list[tuple[int, int, str | None]] = [
+                        (int(rng.integers(THROTTLE_START_MINUTE_IDX, THROTTLE_END_MINUTE_IDX - 4)), 3, None),
+                        (int(rng.integers(THROTTLE_START_MINUTE_IDX, THROTTLE_END_MINUTE_IDX - 4)), 3, None),
+                        (int(rng.integers(THROTTLE_START_MINUTE_IDX, THROTTLE_END_MINUTE_IDX - 4)), 3, None),
+                        (int(rng.integers(10, 120)), 3, None),
+                        (int(rng.integers(150, 260)), 3, None),
+                    ]
+                elif d_str == TOXIC_DATE and strat_id == TOXIC_STRATEGY and sym in TOXIC_SYMBOLS:
+                    # 4 long-resting parents (12 orders) + 3 short-resting parents (9 orders) per symbol
+                    parent_specs = [
+                        (int(rng.integers(40, 280)), 3, "LONG_REST") for _ in range(4)
+                    ] + [
+                        (int(rng.integers(40, 280)), 3, "SHORT_REST") for _ in range(3)
+                    ]
+                else:
+                    num_parents = int(rng.integers(2, 5))
+                    parent_specs = [
+                        (int(rng.integers(5, 360)), int(rng.integers(2, 5)), None)
+                        for _ in range(num_parents)
+                    ]
 
-                    # Pick an active trading minute within 09:20..15:15
-                    base_m = py_rng.randint(5, 360)
-                    num_children = py_rng.randint(2, 4)
+                for p_idx, (base_m, num_children, cohort_tag) in enumerate(parent_specs):
+                    parent_id = f"ALGO_{d_str.replace('-', '')}_{strat_id[:6]}_{sym[:4]}_{p_idx}"
+                    side = str(rng.choice(["BUY", "SELL"]))
+                    if d_str == CORP_STALE_DATE and strat_id == CORP_STALE_STRATEGY and sym == CORP_STALE_SYMBOL:
+                        side = "SELL"
+                    side_sign = 1.0 if side == "BUY" else -1.0
 
                     for c_idx in range(num_children):
                         m_idx = min(374, base_m + c_idx * 2)
                         bar = bar_lookup[(d_str, sym, m_idx)]
-                        arrival_mid = round(float(0.5 * (bar["open"] + bar["close"])), 2)
+                        true_mid = round(float(0.5 * (bar["open"] + bar["close"])), 2)
+                        arrival_mid = true_mid
 
-                        submit_dt = start_dt + timedelta(minutes=m_idx, seconds=py_rng.randint(0, 45))
-                        ack_ms = py_rng.randint(2, 12)
+                        submit_dt = start_dt + timedelta(minutes=m_idx, seconds=int(rng.integers(0, 46)))
+                        in_throttle_window = (
+                            d_str == THROTTLE_DATE
+                            and strat_id == THROTTLE_STRATEGY
+                            and (THROTTLE_START_MINUTE_IDX <= m_idx <= THROTTLE_END_MINUTE_IDX)
+                        )
+                        if in_throttle_window:
+                            ack_ms = int(rng.integers(THROTTLE_ACK_MS_MIN, THROTTLE_ACK_MS_MAX + 1))
+                        else:
+                            ack_ms = int(rng.integers(BASELINE_ACK_MS_MIN, BASELINE_ACK_MS_MAX + 1))
                         ack_dt = submit_dt + timedelta(milliseconds=ack_ms)
 
-                        order_type = "LIMIT" if strat_id.startswith("STATARB") else py_rng.choice(["LIMIT", "IOC", "TWAP"])
+                        order_type = "LIMIT" if strat_id.startswith("STATARB") else str(rng.choice(["LIMIT", "IOC", "TWAP"]))
                         if strat_id == "CLOSE_AUCTION_ARB" and m_idx >= 355:
                             order_type = "MOC"
 
-                        order_qty = int(py_rng.choice([100, 200, 250, 500, 1000]))
+                        order_qty = int(rng.choice([100, 200, 250, 500, 1000]))
                         limit_px = round(arrival_mid * (1.0 - side_sign * 0.0003), 2) if order_type == "LIMIT" else None
-                        venue = "NSE_MAIN" if strat_id != "MOMENTUM_INTRADAY_V2" else py_rng.choice(["NSE_MAIN", "BSE_SOR"])
+                        venue = "NSE_MAIN" if strat_id != "MOMENTUM_INTRADAY_V2" else str(rng.choice(["NSE_MAIN", "BSE_SOR"]))
 
                         # Baseline normal execution
                         slip_bps = float(rng.normal(loc=1.8, scale=2.2))
                         status = "FILLED"
                         reject_reason: str | None = None
                         filled_qty = order_qty
-                        fill_dt: datetime | None = ack_dt + timedelta(seconds=py_rng.randint(1, 25))
+                        fill_dt: datetime | None = ack_dt + timedelta(seconds=int(rng.integers(1, 26)))
 
                         # Planted Anomaly A (2026-12-14): Toxic adverse selection on STATARB_MIDCAP_V1
-                        # for BALAMINES.NS and SIGACHI.NS with long resting times (>30s)
-                        if d_str == "2026-12-14" and strat_id == "STATARB_MIDCAP_V1" and sym in ("BALAMINES.NS", "SIGACHI.NS"):
-                            fill_dt = ack_dt + timedelta(seconds=py_rng.randint(34, 48))
+                        if cohort_tag == "LONG_REST":
+                            fill_dt = ack_dt + timedelta(
+                                seconds=int(rng.integers(TOXIC_LONG_REST_MIN_SEC, TOXIC_LONG_REST_MAX_SEC + 1))
+                            )
                             slip_bps = float(rng.normal(loc=14.5, scale=3.5))
+                        elif cohort_tag == "SHORT_REST":
+                            fill_dt = ack_dt + timedelta(
+                                seconds=int(rng.integers(TOXIC_SHORT_REST_MIN_SEC, TOXIC_SHORT_REST_MAX_SEC + 1))
+                            )
+                            slip_bps = float(rng.normal(loc=1.8, scale=2.0))
 
                         # Planted Anomaly B (2026-12-11): Throttle rejections on MOMENTUM_INTRADAY_V2 (14:15-14:45)
-                        if d_str == "2026-12-11" and strat_id == "MOMENTUM_INTRADAY_V2" and (300 <= m_idx <= 330):
-                            if py_rng.random() < 0.65:
+                        if in_throttle_window:
+                            if float(rng.random()) < THROTTLE_REJECT_PROB:
                                 status = "REJECTED"
                                 reject_reason = "THROTTLE_LIMIT"
                                 filled_qty = 0
@@ -372,17 +460,17 @@ def _generate_orders_and_signals(
                             else:
                                 slip_bps = float(rng.normal(loc=8.2, scale=2.5))
 
-                        # Planted Anomaly C (2026-12-12): Ex-dividend / stale tick trap on PEAD_EARNINGS_V1 (PERSISTENT.NS)
+                        # Planted Anomaly C (2026-12-10): Ex-dividend / stale tick trap on PEAD_EARNINGS_V1 (PERSISTENT.NS)
                         stale_flag = 0
                         feat_psi = round(float(np.clip(rng.normal(0.06, 0.02), 0.01, 0.14)), 3)
-                        if d_str == "2026-12-12" and strat_id == "PEAD_EARNINGS_V1" and sym == "PERSISTENT.NS":
+                        if d_str == CORP_STALE_DATE and strat_id == CORP_STALE_STRATEGY and sym == CORP_STALE_SYMBOL:
                             stale_flag = 1
                             feat_psi = round(float(np.clip(rng.normal(0.38, 0.05), 0.31, 0.52)), 3)
-                            # Apparent arrival mid is unadjusted pre-ex-div reference
-                            arrival_mid = round(arrival_mid + 20.0, 2)
+                            # Recorded arrival_mid is unadjusted pre-ex-div reference; fill_px stays at true market price
+                            arrival_mid = round(true_mid + CORP_STALE_DIVIDEND_INR, 2)
 
                         if status == "FILLED":
-                            fill_px: float | None = round(max(0.5, arrival_mid * (1.0 + side_sign * slip_bps / 10000.0)), 2)
+                            fill_px: float | None = round(max(0.5, true_mid * (1.0 + side_sign * slip_bps / 10000.0)), 2)
                         else:
                             fill_px = None
 
@@ -436,27 +524,34 @@ def _generate_orders_and_signals(
     return order_rows, signal_rows
 
 
-def seed_all(db_path: str | Path, out_dir: str | Path, seed: int = 42, num_days: int = 20) -> dict[str, int]:
+def seed_all(
+    db_path: str | Path,
+    out_dir: str | Path,
+    seed: int = DEFAULT_SEED,
+    num_days: int = DEFAULT_NUM_DAYS,
+) -> dict[str, int]:
     """Populate desk.db and write Parquet files deterministically."""
-    py_rng = random.Random(seed)
     rng = np.random.default_rng(seed)
 
     out_path = Path(out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
 
     conn = init_db(db_path)
-    days = _trading_days(start_str="2026-11-18", num_days=num_days)
+    days = _trading_days(start_str=DEFAULT_START_DATE, num_days=num_days)
 
     day_open_prices = dict(BASE_PRICES)
     all_ohlcv: list[dict] = []
     all_l2: list[dict] = []
     all_daily_delivery: list[dict] = []
+    toxic_close_prices: dict[str, float] = {}
 
     for d in days:
-        b_rows, l_rows, deliv_rows, day_open_prices = _generate_day_bars_and_l2(d, day_open_prices, rng, py_rng)
+        b_rows, l_rows, deliv_rows, day_open_prices = _generate_day_bars_and_l2(d, day_open_prices, rng)
         all_ohlcv.extend(b_rows)
         all_l2.extend(l_rows)
         all_daily_delivery.extend(deliv_rows)
+        if d.isoformat() == TOXIC_DATE:
+            toxic_close_prices = {sym: day_open_prices[sym] for sym in TOXIC_SYMBOLS}
 
     ohlcv_df = pd.DataFrame(all_ohlcv)
     l2_df = pd.DataFrame(all_l2)
@@ -470,7 +565,7 @@ def seed_all(db_path: str | Path, out_dir: str | Path, seed: int = 42, num_days:
     l2_df.to_parquet(l2_file, index=False)
     delivery_df.to_parquet(delivery_file, index=False)
 
-    now_iso = datetime.now().isoformat()
+    now_iso = FIXED_CONFIG_UPDATED_AT
     with conn:
         for s_row in STRATEGIES:
             conn.execute(
@@ -492,7 +587,7 @@ def seed_all(db_path: str | Path, out_dir: str | Path, seed: int = 42, num_days:
                 (*c_row, now_iso),
             )
 
-        event_rows = _generate_events(days)
+        event_rows = _generate_events(days, toxic_close_prices)
         conn.executemany(
             """
             INSERT OR REPLACE INTO market_events (
@@ -503,7 +598,7 @@ def seed_all(db_path: str | Path, out_dir: str | Path, seed: int = 42, num_days:
             event_rows,
         )
 
-        order_rows, signal_rows = _generate_orders_and_signals(days, ohlcv_df, rng, py_rng)
+        order_rows, signal_rows = _generate_orders_and_signals(days, ohlcv_df, rng)
         conn.executemany(
             """
             INSERT OR REPLACE INTO fix_order_logs (
@@ -542,8 +637,8 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Seed Quant-JIT SQLite and Parquet datasets.")
     parser.add_argument("--db-path", default="data/desk.db", help="Path to SQLite database file.")
     parser.add_argument("--out-dir", default="data/parquet", help="Directory for Parquet files.")
-    parser.add_argument("--seed", type=int, default=42, help="Random seed for deterministic generation.")
-    parser.add_argument("--days", type=int, default=20, help="Number of trading days to simulate.")
+    parser.add_argument("--seed", type=int, default=DEFAULT_SEED, help="Random seed for deterministic generation.")
+    parser.add_argument("--days", type=int, default=DEFAULT_NUM_DAYS, help="Number of trading days to simulate.")
     args = parser.parse_args()
 
     summary = seed_all(db_path=args.db_path, out_dir=args.out_dir, seed=args.seed, num_days=args.days)
