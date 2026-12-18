@@ -28,3 +28,5 @@ monolith and jit_router at 20, 42 and 80 tools (padding with synthetic distracto
 ## Known limitations to state in the report
 Synthetic data, one model, ~28 tasks (wide CIs), prompt-caching effects not modelled,
 simulator outputs are historical replay.
+
+"Model: Gemini 3.5 Flash Lite (exact id), temperature 0, thinking setting fixed for all configs, free tier limits 15 RPM / 250K TPM / 500 RPD
