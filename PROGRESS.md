@@ -82,6 +82,7 @@ Status key: [x] done and tested, [~] partial (explain), [ ] not started
 - 2026-12-17: `THROTTLE_WINDOW` (`d_throttle`) set to `14:15-14:45` on `2026-12-11` (replaces spec's `14:05-14:20`); `RBI_MPC` kept at `10:00-10:30`.
 - 2026-12-17: Kept 20 trading days (`2026-11-18` to `2026-12-15`) instead of spec's 30 trading days.
 - 2026-12-17: `estimate_schema_tokens` uses an approximate `ceil(len(json)/4)` heuristic (`tiktoken` is not installed).
+- 2026-12-17: Reworded 1 held-out query (get_bid_ask_spread_regime) to remove a generic 5-word overlap; test unchanged
 
 ## Session log (newest first; one line per work chunk)
 
