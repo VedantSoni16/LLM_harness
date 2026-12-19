@@ -53,6 +53,7 @@ class RunTracer:
         self.tool_results: list[dict] = []
         self.failures: list[dict] = []
         self.visible_tools: set[str] = set()
+        self.meta: dict[str, Any] = {}  # run-level facts: prompt version/hash, max_turns, stop_reason, ...
         self.final_answer: str | None = None
         self.db_assertion_passed: bool | None = None
         self.root_cause_match: bool | None = None
@@ -95,7 +96,7 @@ class RunTracer:
             {
                 "agent": agent,
                 "tool": tool_name,
-                "ok": bool(result.get("ok", True)) if isinstance(result, dict) else True,
+                "ok": (bool(result["ok"]) if "ok" in result else "error" not in result) if isinstance(result, dict) else True,
                 "error_type": error.get("type") if isinstance(error, dict) else None,
             }
         )
@@ -166,6 +167,7 @@ class RunTracer:
             "turns": self.turns,
             "tool_results": self.tool_results,
             "failures": self.failures,
+            "meta": self.meta,
             "final_answer": self.final_answer,
             "db_assertion_passed": self.db_assertion_passed,
             "root_cause_match": self.root_cause_match,
