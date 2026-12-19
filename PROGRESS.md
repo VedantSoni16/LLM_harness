@@ -77,7 +77,7 @@ Status key: [x] done and tested, [~] partial (explain), [ ] not started
 - [x] **Phase 3**: `src/retrieval/hybrid_router.py`, `eval/retrieval_queries.py`, `eval/retrieval_report.py`, `tests/test_hybrid_router.py` (recall table above)
 - [x] `PROTOCOL.md` committed (claims, 10 pp margin, frozen settings, scaling, limitations)
 - [x] Environment: `.env` + `.env.example` + `scripts/check_key.py` (live call verified)
-- [ ] **Phase 4a (NEXT)**: `src/harness/llm.py` (`LLMClient`, `GeminiClient`, `FakeLLM`, rate limiter, daily ledger) + `src/harness/tracer.py` + tests
+- [x] **Phase 4a**: `src/harness/llm.py` (LLMConfig, RateLimiter, UsageLedger, ManagedClient, GeminiBackend, FakeLLM), `src/harness/tracer.py`, `scripts/check_function_calling.py`; live check passed (tool call parsed, usage reported, ledger +1)
 - [ ] **Phase 4b**: `monolith`, `monolith_offload` (+ offloading decision)
 - [ ] **Phase 4c**: `jit_router`, `jit_router_oracle`
 - [ ] **Phase 4d**: `jit_subagents`
@@ -94,6 +94,7 @@ Status key: [x] done and tested, [~] partial (explain), [ ] not started
 
 - Last fully recorded run: `pytest -q` -> 67 passed (2026-12-17, 9 test files, before Phase 3).
 - Phase 3: `tests/test_hybrid_router.py` had 1 failure (leakage, one generic 5-word overlap) before one held-out query was reworded; expected 13 passed after. **Full-suite count after Phase 3 not yet recorded: run `python -m pytest -q -rs` and update this line (date, command, result).**
+- Last full run: `python -m pytest -q` -> 136 passed (28 new in Phase 4a + 108 earlier), 2026-12-18, venv active.
 - Update this line after every run.
 
 ## Decisions log (append only)
@@ -109,9 +110,13 @@ Status key: [x] done and tested, [~] partial (explain), [ ] not started
 - 2026-12-18: Retriever, tool descriptions and held-out queries frozen after Phase 3 (recall@4 hybrid 0.746). Any later change = new experiment version, evaluated on fresh queries.
 - 2026-12-18: PROTOCOL.md committed: Claim A margin 10 pp (paired bootstrap), Claim B tokens and peak context, scaling curve is a core deliverable.
 - 2026-12-18: LLM = Gemini 3.5 Flash Lite (only text model with a usable free-tier daily cap: 15 RPM / 250K TPM / 500 RPD; Flash/Hydrogen models allow only 20 RPD). Temperature 0; thinking setting fixed across configs; thinking tokens recorded and counted in total_tokens.
+- 2026-12-18: LLM_THINKING_BUDGET set to <the value you finally used, e.g. none> (budget 0 returned HTTP 400 on this model). Fixed for ALL configurations; thinking tokens are still recorded and counted in total_tokens.
+- 2026-12-18: tool_schema_tokens in traces is an ESTIMATE (len/4), named tool_schema_tokens_est; every other token count is provider-reported.
+- 2026-12-18: Antigravity quota ran out; Phase 4a was written by hand with chat assistance. Daily-quota "day" uses America/Los_Angeles (verify against AI Studio).
+- 2026-12-18: Only 400 failed in the live check; client correctly does not retry 4xx other than 429. SDK has its own retry layer: pin it explicitly before the full benchmark so no uncounted requests occur.
 
 ## Session log (newest first; one line per work chunk)
-
+- 2026-12-18: Phase 4a done: llm.py, tracer.py, 3 test files (28 tests) + live check script; fixed a 400 by changing the thinking setting; full suite 136 passed.
 - 2026-12-18: Rewrote PROGRESS.md to current state (Phase 3 results, protocol, model/limits, 4a spec).
 - 2026-12-18: Verified API key with `scripts/check_key.py` (provider token usage returned); `.env.example` updated with placeholder variable names.
 - 2026-12-18: Committed PROTOCOL.md; chose model and limits.
@@ -139,6 +144,9 @@ Status key: [x] done and tested, [~] partial (explain), [ ] not started
    - Retry with capped exponential backoff on 429/transient 5xx; every attempt counted.
 2. **`src/harness/tracer.py`**: one JSON per run with run_id, config, task_id, repetition, model, timestamp; per turn: input/output/thinking tokens, `tool_schema_tokens`, `active_tool_count`, tool calls (name+args), latency; run totals: input/output/total tokens (thinking included), `peak_context_tokens` (max input tokens of any single call by any single agent), `llm_turns`, `tool_calls_count`, `wall_clock_sec`; `discover_tools_calls`, `discovery_miss`, `wrong_tool_calls`, `tool_arg_errors` (results with `error.type == "arg_validation"`), `first_try_tool_selection_accuracy`; per-agent token breakdown (for `jit_subagents` total vs peak); final answer; empty slots `db_assertion_passed`, `root_cause_match`. Record failures; never hide or mutate data.
 3. **Tests (FakeLLM only, no network, never touch repo ledger file):** (a) totals/peak from a scripted multi-turn multi-agent trace; (b) `QuotaExhausted` at the limit and ledger persists across two client instances; (c) RPM limiter delays calls using the fake clock; (d) thinking tokens counted in total_tokens.
+
+**Phase 4b (blocked on two inputs from Vedant):** (1) the public signatures of src/tools/registry.py (execute, export_schemas, list_tools, estimate_schema_tokens, RuntimeConfig); (2) the offloading decision (recommended: a small `read_scratchpad` tool, outside the 42 and outside retrieval, bound only in offloading configs). Then build: src/harness/agent_loop.py (shared ReAct loop using LLMClient, tracer, registry.execute, max-turn cap, one frozen system prompt), monolith.py (all 42 tools, offload OFF), monolith_offload.py (offload ON + read_scratchpad), tests with FakeLLM only. Stop at the gate.
+
 4. No new dependencies without asking. `.env` and `workspace/` stay gitignored. Update this file after each file. At the gate show pytest output and one example trace JSON.
 
 **Vedant's checks at the gate:** trace token counts are non-zero and look real; ledger file exists in `workspace/` and is untracked; one live call through `GeminiClient` increments the ledger by exactly one; `git check-ignore -v .env` matches.
