@@ -114,6 +114,10 @@ Status key: [x] done and tested, [~] partial (explain), [ ] not started
 - 2026-12-18: tool_schema_tokens in traces is an ESTIMATE (len/4), named tool_schema_tokens_est; every other token count is provider-reported.
 - 2026-12-18: Antigravity quota ran out; Phase 4a was written by hand with chat assistance. Daily-quota "day" uses America/Los_Angeles (verify against AI Studio).
 - 2026-12-18: Only 400 failed in the live check; client correctly does not retry 4xx other than 429. SDK has its own retry layer: pin it explicitly before the full benchmark so no uncounted requests occur.
+Max turns = 25 for every configuration.
+System prompt v1 is frozen, and each trace records its hash.
+read_scratchpad is a harness tool outside the 42 and is bound only in offload configurations.
+Phase 4b done, with the new test count.
 
 ## Session log (newest first; one line per work chunk)
 - 2026-12-18: Phase 4a done: llm.py, tracer.py, 3 test files (28 tests) + live check script; fixed a 400 by changing the thinking setting; full suite 136 passed.
