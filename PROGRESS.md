@@ -77,14 +77,13 @@ Status key: [x] done and tested, [~] partial (explain), [ ] not started
 - [x] **Phase 3**: `src/retrieval/hybrid_router.py`, `eval/retrieval_queries.py`, `eval/retrieval_report.py`, `tests/test_hybrid_router.py` (recall table above)
 - [x] `PROTOCOL.md` committed (claims, 10 pp margin, frozen settings, scaling, limitations)
 - [x] Environment: `.env` + `.env.example` + `scripts/check_key.py` (live call verified)
-- [x] **Phase 4a**: `src/harness/llm.py` (LLMConfig, RateLimiter, UsageLedger, ManagedClient, GeminiBackend, FakeLLM), `src/harness/tracer.py`, `scripts/check_function_calling.py`; live check passed (tool call parsed, usage reported, ledger +1)
-- [ ] **Phase 4b**: `monolith`, `monolith_offload` (+ offloading decision)
-- [ ] **Phase 4c**: `jit_router`, `jit_router_oracle`
-- [ ] **Phase 4d**: `jit_subagents`
-- [ ] **Pilot**: 3-5 tasks on `monolith` with the real model (check not 0%/100%; measure real calls and tokens per run)
-- [ ] **Phase 5**: `benchmark_tasks.py` (28 tasks with `gold_tools`, expected DB state, include several 3+-tool cross-domain tasks)
-- [ ] **Phase 6**: `run_benchmark.py` (staged, resumable, `--dry-run`), 3 reps, JSON/CSV/Markdown report with paired bootstrap
-- [ ] **Scaling curve** (core, not optional): `monolith` and `jit_router` at 20/42/80 tools
+- [x] **Phase 4a**: llm.py, tracer.py, live check passed
+- [x] **Phase 4b**: agent_loop.py, toolbox.py (+ read_scratchpad, a harness tool outside the 42), prompts.py (system prompt v1, frozen), monolith.py (monolith, monolith_offload)
+- [x] **Phase 4c**: jit_toolbox.py, jit_router.py (jit_router, jit_router_oracle); smoke-tested live
+- [x] **Phase 5**: eval/task_types.py, grading.py, run_db.py, benchmark_tasks.py (28 tasks: T1 x5, T2 x8, controls x3, T3 x8, T4 x4), data_checks.py; probe_n verified all 4 data assumptions
+- [~] **Phase 6**: eval/run_benchmark.py (resumable, per-run DB copies) and eval/report.py (paired bootstrap) written; pilot not yet run
+- [ ] jit_subagents (4d): not built; decide after the pilot
+- [ ] Scaling curve (20/42/80 tools): not built
 
 ## 42-tool table (name, domain, core/thin, is_write, test file)
 
@@ -118,6 +117,12 @@ Max turns = 25 for every configuration.
 System prompt v1 is frozen, and each trace records its hash.
 read_scratchpad is a harness tool outside the 42 and is bound only in offload configurations.
 Phase 4b done, with the new test count.
+- 2026-12-18: Smoke results (throttle task, n=1 each): monolith total 26,407 tokens / peak 8,885 / schema ~9,230 per turn; jit_router 7,745 / 2,382 / ~1,364; oracle 2,629 / 1,404 / 635. All four configs answered correctly.
+- 2026-12-18: Success is detected by the ABSENCE of an `error` key, not by `ok` (the real registry adds no `ok` on success).
+- 2026-12-18: JIT binding is staged: tools discovered in a step are callable from the next step. top_k=4, active cap=12, LRU eviction, max_turns=25 for every config.
+- 2026-12-18: 28 tasks; expected causes and forbidden actions come from ground_truth.py. Judgement calls: T3-04 accepts THROTTLE or PAUSE_STRATEGY (not KILL_SWITCH) and forbids config proposals; tickets are optional on trap tasks; T2-01 gold lists only rank_strategies_by_slippage.
+- 2026-12-18: probe_n confirmed: PAIRS_BANKING_V1 worst mean IS (2.263 bps, a clean control); T4-03 n=4; C-03 window n=14; no THROTTLE_LIMIT rejects outside MOMENTUM_INTRADAY_V2 on 2026-12-11.
+- 2026-12-18: Experiments are versioned: workspace/benchmark/<experiment>/. Pilot results go in experiment "pilot" and are NOT part of the final result. Any change to a frozen setting = a new experiment id.
 
 ## Session log (newest first; one line per work chunk)
 - 2026-12-18: Phase 4a done: llm.py, tracer.py, 3 test files (28 tests) + live check script; fixed a 400 by changing the thinking setting; full suite 136 passed.
