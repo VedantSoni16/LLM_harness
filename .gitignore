@@ -4,3 +4,4 @@ __pycache__/
 workspace/
 data/
 .env
+showcase_data.json

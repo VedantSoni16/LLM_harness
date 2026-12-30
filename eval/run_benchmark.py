@@ -296,6 +296,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     p.add_argument("--pilot", action="store_true", help=f"quick pilot: tasks {', '.join(PILOT_TASKS)} on {', '.join(PILOT_CONFIGS)}")
     p.add_argument("--max-runs", type=int, help="stop after this many NEW runs (to stage the grid)")
     p.add_argument("--max-turns", type=int, default=DEFAULT_MAX_TURNS)
+    p.add_argument("--n-tools", type=int, help="scaling experiment: total catalogue size (real tools + synthetic "
+                   "distractors, or a subset below 42). Use its own --experiment id, e.g. scale-80")
     p.add_argument("--dry-run", action="store_true", help="fake model, no API calls")
     p.add_argument("--keep-dbs", action="store_true")
     p.add_argument("--allow-manifest-change", action="store_true",
@@ -313,11 +315,19 @@ def main(argv: Sequence[str] | None = None) -> int:
         p.error(f"unknown task id(s): {missing}")
     tasks = [by_id[w] for w in wanted]
 
+    registry = default_registry
+    if args.n_tools:
+        from eval.scaling import build_scaled_registry, gold_union
+
+        registry = build_scaled_registry(default_registry, args.n_tools, must_keep=gold_union(TASKS))
+        print(f"scaled catalogue: {len(registry.list_tools())} tools "
+              f"(~{registry.estimate_schema_tokens()} schema tokens)")
+
     if args.dry_run:
         from src.retrieval.hybrid_router import HybridToolRouter, docs_from_registry
 
         llm = DryRunLLM()
-        router_factory = lambda: HybridToolRouter(docs_from_registry(default_registry), HashEmbedder(), cache_dir=None)
+        router_factory = lambda: HybridToolRouter(docs_from_registry(registry), HashEmbedder(), cache_dir=None)
     else:
         from src.harness.llm import make_gemini_client
         from src.retrieval.hybrid_router import FastEmbedder, HybridToolRouter, docs_from_registry
@@ -326,11 +336,11 @@ def main(argv: Sequence[str] | None = None) -> int:
         _router = []
         def router_factory():
             if not _router:
-                _router.append(HybridToolRouter(docs_from_registry(default_registry), FastEmbedder()))
+                _router.append(HybridToolRouter(docs_from_registry(registry), FastEmbedder()))
             return _router[0]
 
     summary = run_benchmark(
-        experiment=args.experiment, tasks=tasks, configs=configs, reps=args.reps, llm=llm, registry=default_registry,
+        experiment=args.experiment, tasks=tasks, configs=configs, reps=args.reps, llm=llm, registry=registry,
         router_factory=router_factory, source_db=PROJECT_ROOT / "data" / "desk.db", max_runs=args.max_runs,
         max_turns=args.max_turns, keep_dbs=args.keep_dbs, allow_manifest_change=args.allow_manifest_change,
     )
