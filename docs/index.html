@@ -34,8 +34,8 @@ select{font:inherit;padding:6px 8px;border-radius:8px;border:1px solid var(--lin
 .bub{border-radius:12px;padding:10px 12px;margin:8px 0;white-space:pre-wrap;word-break:break-word;font-size:14px}.usr{background:var(--line)}.ans{background:var(--card);border:1px solid var(--line);max-height:300px;overflow:auto}
 .turn{margin:10px 0 4px;font-size:12px;color:var(--mut)}.bar{height:8px;border-radius:4px;margin:3px 0}.call{display:inline-block;background:var(--card);border:1px solid var(--line);border-radius:6px;padding:2px 8px;margin:2px 4px 2px 0;font:12px ui-monospace,Menlo,monospace;word-break:break-all}
 footer{max-width:1080px;margin:0 auto;padding:0 18px 40px;color:var(--mut);font-size:13px}
-h1,h2,.big{font-family:ui-serif,Georgia,'Iowan Old Style','Palatino Linotype',serif;font-weight:600;letter-spacing:-.015em}
-header{padding-top:44px}h1{font-size:clamp(32px,5.4vw,54px);line-height:1.05;max-width:820px}.sub{font-size:18px;color:var(--mut)}
+h1,h2,.big{font-weight:700;letter-spacing:-.01em}
+header{padding-top:44px}h1{font-size:clamp(28px,4.6vw,44px);line-height:1.1;max-width:820px}.sub{font-size:18px;color:var(--mut)}
 h2{font-size:24px;margin:44px 0 12px}
 .card{background:none;border:0;border-top:1px solid var(--line);border-radius:0;padding:16px 0}
 .g4{gap:26px}.g4 .card{border-top:2px solid var(--fg)}.big{font-size:38px}.lab{font-size:14px;color:var(--fg);opacity:.75;margin-top:4px}
@@ -47,7 +47,7 @@ nav button{font-size:15px}.mx span.c{border-radius:2px}.gl{stroke-opacity:.6}
 </head>
 <body>
 <header><h1>Do agents need every tool in context?</h1>
-<p class="sub">Two ways to give an LLM agent its tools on a synthetic NSE algo desk: bind every tool at once, or retrieve them as needed. 28 forensics tasks, 20 to 120 tools.</p></header>
+<p class="sub">Two ways to give an LLM agent its tools on a synthetic NSE algo desk: bind every tool at once, or retrieve them as needed. 28 forensics tasks, 20 to 120 tools. <a href="https://github.com/vedantsoni16/llm_harness" style="color:var(--b)">Code on GitHub</a></p></header>
 <nav><div id="tabs"></div></nav>
 <main>
 <section id="result"></section><section id="desk"></section><section id="replay"></section><section id="method"></section>
@@ -95,7 +95,7 @@ function result(){
  <div class="grid g2">${chart('Mean tokens per run','mean_total_tokens',K,Math.ceil(get(L,'monolith').mean_total_tokens/2e4)*2e4,[-10,-10])}${chart('Task pass rate','pass_rate',pc,1,[-10,18])}</div>
   <h2>By catalogue size</h2><div class="card"><table><tr><th>Tools</th><th>Tokens (jit / all)</th><th>Peak context</th><th>Pass-rate difference [95% interval]</th></tr>
  ${HL.map(r=>`<tr><td>${r.n_tools}</td><td>${r.token_ratio.toFixed(2)} [${r.token_ratio_lo.toFixed(2)}, ${r.token_ratio_hi.toFixed(2)}]</td><td>${r.peak_ratio.toFixed(2)}</td><td>${sg(r.pass_diff,3)} [${sg(r.pass_diff_lo,3)}, ${sg(r.pass_diff_hi,3)}]</td></tr>`).join('')}</table></div>
- <h2>Where retrieval fails</h2><div class="card"><p>On the hardest multi-step tasks (Tier 3: investigate, simulate, then act), tool-RAG passed <b class="b">${t3[1][0]}/${t3[1][1]}</b> runs across the three sizes; the all-tools agent passed <b class="a">${t3[0][0]}/${t3[0][1]}</b>. The agent that must <em>find</em> its tools sometimes never finds the one it needs to act. Elsewhere the two were level. The all-tools agent did not get less accurate as the catalogue grew to ${L} tools, so the gain is cost and fewer unwanted writes, not accuracy.</p></div>
+ <h2>Where retrieval fails</h2><div class="card"><p>On the hardest multi-step tasks (Tier 3: investigate, simulate, then act), tool-RAG passed <b class="b">${t3[1][0]}/${t3[1][1]}</b> runs across the three sizes; the all-tools agent passed <b class="a">${t3[0][0]}/${t3[0][1]}</b>. At 80 tools, five of its eight failures never surfaced the post-fill markout tool, the evidence for toxic flow; the agent then reported no fault. Three never found the tool to act. Elsewhere the two were level. The all-tools agent did not get less accurate as the catalogue grew to ${L} tools, so the gain is cost and fewer unwanted writes, not accuracy.</p></div>
  <h2>Task by task</h2><div class="card">${matrix()}</div>`}
 
 let sel=0;
@@ -137,6 +137,7 @@ function method(){
  <li><b>Grading.</b> Deterministic, no LLM judge: a run passes only with a correct root-cause code <em>and</em> a database end state that matches the task’s write rules.</li>
  <li><b>Same everything.</b> One model (${e(D.meta.model)}), temperature 0, one system prompt, one dataset, one loop. Only the tool exposure changes.</li>
  <li><b>Catalogues.</b> ${sizes.join(', ')} tools. Larger ones add synthetic, inert distractor tools with realistic names and schemas.</li>
+ <li><b>Gold-set check.</b> With the right tools handed over and no search, the agent passed 26 of 28 tasks: one miss was a lookup answered without listing the ids, the other a wrong conclusion on T2-05.</li>
  <li><b>Statistics.</b> Comparisons are paired by task with bootstrap 95% intervals over tasks. Settings were frozen and fingerprinted before each experiment.</li></ul></div>
  <h2>Ablation at 42 tools (8-task pilot)</h2><div class="card"><table><tr><th>Configuration</th><th>Pass</th><th>Mean tokens</th><th>Peak context</th></tr>${p.map(r=>`<tr><td>${NAME[r.config]}</td><td>${pc(r.pass_rate)}</td><td>${K(r.mean_total_tokens)}</td><td>${K(r.mean_peak_context)}</td></tr>`).join('')}</table>
  <p class="mut">Offloading large outputs to files saved almost nothing: tool schemas, not tool outputs, dominate the cost. Giving the agent only the right tools was cheapest and most accurate; the gap to real retrieval is the price of having to search.</p></div>
