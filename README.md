@@ -2,8 +2,7 @@
 
 A benchmark of two ways to give an LLM agent its tools, on a synthetic NSE algo-trading desk: **bind every tool at once**, or **retrieve them just in time**. 28 execution-forensics tasks, catalogues of 20 to 120 tools, deterministic grading, recorded runs.
 
-**Interactive walkthrough:** https://vedantsoni16.github.io/LLM_harness/
- · Settings and results are frozen and fingerprinted per experiment (`eval/freeze.py`).
+**Interactive walkthrough:** [vedantsoni16.github.io/LLM_harness](https://vedantsoni16.github.io/LLM_harness/) · Settings and results are frozen and fingerprinted per experiment (`eval/freeze.py`).
 
 ## Result
 
@@ -34,7 +33,7 @@ Model: Gemini 3.5 Flash Lite, temperature 0, one system prompt. 28 tasks per cel
 python -m venv .venv && .venv\Scripts\activate
 pip install -e .            # or install the dependencies listed in pyproject.toml
 copy .env.example .env      # add GEMINI_API_KEY and GEMINI_MODEL
-python -m src.data_gen.seed_desk_data      # deterministic; see --help for paths
+python -m src.data_gen.seed_desk_data --db-path data/desk.db --out-dir data/parquet   # deterministic (--seed 42 by default)
 python -m pytest -q
 python -m eval.run_benchmark --experiment demo --pilot --dry-run     # no API calls
 python -m eval.run_benchmark --experiment v1 --configs monolith,jit_router
