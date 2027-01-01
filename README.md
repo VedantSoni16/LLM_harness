@@ -2,7 +2,7 @@
 
 A benchmark of two ways to give an LLM agent its tools, on a synthetic NSE algo-trading desk: **bind every tool at once**, or **retrieve them just in time**. 28 execution-forensics tasks, catalogues of 20 to 120 tools, deterministic grading, recorded runs.
 
-**Interactive walkthrough:** [vedantsoni16.github.io/LLM_harness](https://vedantsoni16.github.io/LLM_harness/) · Settings and results are frozen and fingerprinted per experiment (`eval/freeze.py`).
+**Interactive walkthrough:** [https://vedantsoni16.github.io/agent-architecture-eval](https://vedantsoni16.github.io/agent-architecture-eval) · Settings and results are frozen and fingerprinted per experiment (`eval/freeze.py`).
 
 ## Result
 
