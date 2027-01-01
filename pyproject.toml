@@ -7,11 +7,8 @@ name = "llm-harness"
 version = "0.1.0"
 requires-python = ">=3.10"
 dependencies = [
-    "rank-bm25",
-    "fastembed",
-    "google-genai",
-    "python-dotenv",
-    "tzdata"
+    "rank-bm25", "fastembed", "google-genai", "python-dotenv", "tzdata",
+    "numpy", "pandas<3", "pydantic", "pyarrow", "scipy", "pytest"
 ]
 
 [tool.setuptools.packages.find]
